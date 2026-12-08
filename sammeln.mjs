@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 const KETTEN = { eth: 'ethereum', base: 'base', solana: 'solana', bsc: 'bsc', arbitrum: 'arbitrum', optimism: 'optimism', polygon_pos: 'polygon', avax: 'avalanche', unichain: 'unichain', soneium: 'soneium', ink: 'ink', robinhood: 'robinhood', megaeth: 'megaeth' };
 const NETZE = Object.keys(KETTEN);
 const GT = 'https://api.geckoterminal.com/api/v2';
-const TAG = 864e5, BEHALTEN_TAGE = 7, COINS_JE_KETTE = 60, HALTER_JE_LAUF = 6;
+const TAG = 864e5, BEHALTEN_TAGE = 7, COINS_JE_KETTE = 60, HALTER_JE_LAUF = 5;
 const jetzt = Date.now();
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const klein = (n, tok) => (n === 'solana' ? tok : String(tok).toLowerCase());
@@ -27,7 +27,7 @@ async function json(url, quelle) {
   return null;
 }
 let letzterGt = 0;
-async function gt(pfad) { const rest = 2200 - (Date.now() - letzterGt); if (rest > 0) await warte(rest); letzterGt = Date.now(); return json(GT + pfad, 'geckoterminal'); }
+async function gt(pfad) { const rest = 4000 - (Date.now() - letzterGt); if (rest > 0) await warte(rest); letzterGt = Date.now(); return json(GT + pfad, 'geckoterminal'); }
 
 function ausGt(n, p) {
   const a = p.attributes, id = p.relationships.base_token.data.id || '';
