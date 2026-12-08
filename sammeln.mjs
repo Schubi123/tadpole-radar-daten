@@ -1,4 +1,4 @@
-// Sammler für das TAD Radar (tadpolebase.xyz/radar).
+// Sammler für das TAD Radar (tadpolebase.xyz/radar): ein Radar für kleine, aufstrebende Token bis 500.000 Dollar Marktwert.
 // Läuft als GitHub-Aktion alle 5 Minuten, holt frei verfügbare Marktdaten und legt sie als Dateien im Zweig "daten" ab.
 // Quellen: DEX Screener (Markt, Auftritt) und GeckoTerminal (Trends je Chain, Käufer und Verkäufer, Halterzahlen).
 // Hier stehen keine Geheimnisse und keine privaten Daten. Bewertet wird nicht hier, sondern im Dienst der Website.
@@ -8,6 +8,8 @@ const KETTEN = { eth: 'ethereum', base: 'base', solana: 'solana', bsc: 'bsc', ar
 const NETZE = Object.keys(KETTEN);
 const GT = 'https://api.geckoterminal.com/api/v2';
 const TAG = 864e5, BEHALTEN_TAGE = 7, COINS_JE_KETTE = 60, HALTER_JE_LAUF = 5;
+const MAX_WERT = 500000;   // Obergrenze Marktwert in Dollar: größere Coins gehören nicht ins Radar
+const MIN_LIQ = 2000;      // darunter ist ein Pool praktisch leer
 const jetzt = Date.now();
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const klein = (n, tok) => (n === 'solana' ? tok : String(tok).toLowerCase());
@@ -68,7 +70,7 @@ for (const n of NETZE) {
   const trend = {};
   const t = await gt('/networks/' + n + '/trending_pools?page=1');
   ((t && t.data) || []).slice(0, 20).forEach((p) => { const m = ausGt(n, p); if (!trend[m.tok]) trend[m.tok] = m; });
-  if (runde % 3 === 0) { const neu = await gt('/networks/' + n + '/new_pools?page=1'); ((neu && neu.data) || []).slice(0, 6).forEach((p) => { const m = ausGt(n, p); if (!trend[m.tok]) trend[m.tok] = m; }); }
+  const neu = await gt('/networks/' + n + '/new_pools?page=1'); ((neu && neu.data) || []).slice(0, 20).forEach((p) => { const m = ausGt(n, p); if (!trend[m.tok]) trend[m.tok] = m; });
   // 3. Markt und Auftritt für alle bekannten Coins von DEX Screener
   const kennt = [...new Set(Object.keys(kette).concat(Object.keys(kette).length ? [] : saat[n] || [], Object.keys(trend), fund[n] || []))].slice(0, 120);
   const markt = {};
@@ -81,6 +83,8 @@ for (const n of NETZE) {
   }
   // GeckoTerminal ergänzt Käufer, Verkäufer und Händler; kennt DEX Screener den Coin nicht, zählt der GeckoTerminal-Stand
   Object.values(trend).forEach((g) => { const m = markt[g.tok]; if (m) { if (g.tx.h24 && g.tx.h24.buyers != null) m.tx = g.tx; m.trend = 1; } else { g.trend = 1; markt[g.tok] = g; } });
+  // nur kleine Coins: Marktwert bekannt und höchstens 500.000 Dollar, Pool nicht leer
+  Object.keys(markt).forEach((tok) => { const m = markt[tok], wert = m.mc || m.fdv || 0, liq = m.liqAlle || m.liq || 0; if (!(wert > 0 && wert <= MAX_WERT) || liq < MIN_LIQ) delete markt[tok]; });
   // 4. Bestand pflegen: lebendig ist, wer Handel oder nennenswerte Liquidität hat
   Object.values(markt).forEach((m) => { const e = kette[m.tok] || (kette[m.tok] = {}); const liq = m.liqAlle || m.liq || 0; e.liq = liq; if (!e.gesehen || m.trend || (m.vol && +m.vol.h24 > 100) || liq > 5000) e.gesehen = jetzt; });
   Object.keys(kette).forEach((tok) => { if (!markt[tok] || jetzt - kette[tok].gesehen > BEHALTEN_TAGE * TAG) delete kette[tok]; });
