@@ -16,10 +16,10 @@ const klein = (n, tok) => (n === 'solana' ? tok : String(tok).toLowerCase());
 const spur = {};
 const merk = (quelle, status) => { const k = quelle + ' ' + status; spur[k] = (spur[k] || 0) + 1; };
 
-async function json(url, quelle) {
-  for (let versuch = 0; versuch < 2; versuch++) {
+async function json(url, quelle, versuche, ms) {
+  for (let versuch = 0; versuch < (versuche || 2); versuch++) {
     try {
-      const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'tadpole-radar-sammler (+https://tadpolebase.xyz/radar/)' }, signal: AbortSignal.timeout(12000) });
+      const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'tadpole-radar-sammler (+https://tadpolebase.xyz/radar/)' }, signal: AbortSignal.timeout(ms || 12000) });
       merk(quelle, r.status);
       if (r.ok) return await r.json();
       if (r.status === 404) return null;
@@ -27,6 +27,14 @@ async function json(url, quelle) {
     } catch (e) { merk(quelle, 'keine Antwort'); await warte(1500); }
   }
   return null;
+}
+let dsPech = 0;
+async function ds(pfad) {
+  if (dsPech >= 3) return null;
+  const j = await json('https://api.dexscreener.com/' + pfad, 'dexscreener', 1, 8000);
+  dsPech = j ? 0 : dsPech + 1;
+  if (dsPech === 3) merk('dexscreener', 'für diese Runde abgeschaltet');
+  return j;
 }
 let letzterGt = 0;
 async function gt(pfad) { const rest = 4000 - (Date.now() - letzterGt); if (rest > 0) await warte(rest); letzterGt = Date.now(); return json(GT + pfad, 'geckoterminal'); }
@@ -58,7 +66,7 @@ const runde = Math.floor(jetzt / 300000);
 // 1. neue Kandidaten von DEX Screener (frische Profile, beworbene Coins)
 const fund = {}, rueck = {}; NETZE.forEach((n) => { rueck[KETTEN[n]] = n; });
 for (const pfad of ['token-profiles/latest/v1', 'token-boosts/top/v1']) {
-  const j = await json('https://api.dexscreener.com/' + pfad, 'dexscreener');
+  const j = await ds(pfad);
   (Array.isArray(j) ? j : []).forEach((x) => { const n = rueck[x.chainId]; if (n && x.tokenAddress) (fund[n] = fund[n] || []).push(klein(n, x.tokenAddress)); });
 }
 
@@ -74,19 +82,27 @@ for (const n of NETZE) {
   // 3. Markt und Auftritt für alle bekannten Coins von DEX Screener
   const kennt = [...new Set(Object.keys(kette).concat(Object.keys(kette).length ? [] : saat[n] || [], Object.keys(trend), fund[n] || []))].slice(0, 120);
   const markt = {};
-  for (let i = 0; i < kennt.length; i += 15) {
-    const ds = await json('https://api.dexscreener.com/tokens/v1/' + KETTEN[n] + '/' + kennt.slice(i, i + 15).join(','), 'dexscreener');
+  for (let i = 0; i < kennt.length; i += 30) {
+    const antwort = await ds('tokens/v1/' + KETTEN[n] + '/' + kennt.slice(i, i + 30).join(','));
     const je = {};
-    (Array.isArray(ds) ? ds : []).forEach((p) => { const a = p.baseToken && klein(n, p.baseToken.address); if (a) (je[a] = je[a] || []).push(p); });
+    (Array.isArray(antwort) ? antwort : []).forEach((p) => { const a = p.baseToken && klein(n, p.baseToken.address); if (a) (je[a] = je[a] || []).push(p); });
     Object.values(je).forEach((ps) => { const m = ausDs(n, ps); markt[m.tok] = m; });
-    await warte(250);
+    await warte(300);
+  }
+  // Ersatz, wenn DEX Screener nicht antwortet: bekannte Pools direkt bei GeckoTerminal abfragen, Auftritt aus dem letzten Stand
+  const offen = Object.keys(kette).filter((tok) => !markt[tok] && !trend[tok] && kette[tok].pool);
+  if (dsPech >= 3) for (let i = 0; i < Math.min(offen.length, 60); i += 30) {
+    const j = await gt('/networks/' + n + '/pools/multi/' + offen.slice(i, i + 30).map((tok) => kette[tok].pool).join(','));
+    ((j && j.data) || []).forEach((p) => { const m = ausGt(n, p); if (kette[m.tok]) markt[m.tok] = m; });
   }
   // GeckoTerminal ergänzt Käufer, Verkäufer und Händler; kennt DEX Screener den Coin nicht, zählt der GeckoTerminal-Stand
-  Object.values(trend).forEach((g) => { const m = markt[g.tok]; if (m) { if (g.tx.h24 && g.tx.h24.buyers != null) m.tx = g.tx; m.trend = 1; } else { g.trend = 1; markt[g.tok] = g; } });
+  Object.values(trend).forEach((g) => { const m = markt[g.tok]; if (m && m.quelle === 'ds') { if (g.tx.h24 && g.tx.h24.buyers != null) m.tx = g.tx; m.trend = 1; } else { g.trend = 1; markt[g.tok] = g; } });
+  // Coins ohne frische Angaben von DEX Screener behalten Symbol, Name und Auftritt aus dem letzten Stand
+  Object.values(markt).forEach((m) => { const e = kette[m.tok]; if (m.quelle === 'ds') return; if (e && e.merk) Object.assign(m, e.merk); else if (!m.sym) m.sym = String(m.name || '').split(' / ')[0]; });
   // nur kleine Coins: Marktwert bekannt und höchstens 500.000 Dollar, Pool nicht leer
   Object.keys(markt).forEach((tok) => { const m = markt[tok], wert = m.mc || m.fdv || 0, liq = m.liqAlle || m.liq || 0; if (!(wert > 0 && wert <= MAX_WERT) || liq < MIN_LIQ) delete markt[tok]; });
   // 4. Bestand pflegen: lebendig ist, wer Handel oder nennenswerte Liquidität hat
-  Object.values(markt).forEach((m) => { const e = kette[m.tok] || (kette[m.tok] = {}); const liq = m.liqAlle || m.liq || 0; e.liq = liq; if (!e.gesehen || m.trend || (m.vol && +m.vol.h24 > 100) || liq > 5000) e.gesehen = jetzt; });
+  Object.values(markt).forEach((m) => { const e = kette[m.tok] || (kette[m.tok] = {}); const liq = m.liqAlle || m.liq || 0; e.liq = liq; if (m.pool) e.pool = m.pool; if (m.quelle === 'ds') e.merk = { sym: m.sym, voll: m.voll, info: m.info, pools: m.pools }; if (!e.gesehen || m.trend || (m.vol && +m.vol.h24 > 100) || liq > 5000) e.gesehen = jetzt; });
   Object.keys(kette).forEach((tok) => { if (!markt[tok] || jetzt - kette[tok].gesehen > BEHALTEN_TAGE * TAG) delete kette[tok]; });
   Object.keys(kette).sort((a, b) => (kette[b].liq || 0) - (kette[a].liq || 0)).slice(COINS_JE_KETTE).forEach((tok) => delete kette[tok]);
   Object.keys(kette).forEach((tok) => alle.push({ n, tok, e: kette[tok], m: markt[tok] }));
