@@ -1,0 +1,25 @@
+{
+ "zeit": 1798296994026,
+ "ketten": {
+  "eth": 29,
+  "base": 60,
+  "solana": 60,
+  "bsc": 60,
+  "arbitrum": 1,
+  "optimism": 3,
+  "polygon_pos": 7,
+  "avax": 3,
+  "unichain": 2,
+  "soneium": 5,
+  "ink": 60,
+  "robinhood": 55,
+  "megaeth": 2
+ },
+ "spur": {
+  "dexscreener 200": 30,
+  "geckoterminal 200": 22,
+  "geckoterminal 429": 26
+ },
+ "halter": 5,
+ "dauer": 222
+}
